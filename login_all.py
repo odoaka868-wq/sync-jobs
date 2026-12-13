@@ -20,6 +20,10 @@ login_all.py — 巡回用Chromeの「既に開かれているログインタブ
       3. 各候補タブが、企業と無関係な大手ログイン画面ではないこと (除外リスト)
       4. パスワード欄と同じフォーム内にID入力欄があること
          (検索ボックス等への誤入力を防ぐ)
+  - 実行のたびに、パスワード欄のあるタブ (ログイン画面) を全部閉じてから
+    対象会社のタブを開き直す (2026-12-13 本人指示「タブ溜まったら全て
+    消して作り直す」。--no-purge で無効化できる)。ログイン済みの
+    マイページ等、パスワード欄のないタブには触らない。
   - 1社につき送信は1回だけ。再試行しない (失敗の連打によるロック防止)。
   - パスワードは password.txt から読むだけで、表示・ログ出力は一切しない。
     ログには会社名・タブ番号・結果だけを書く。
@@ -330,6 +334,32 @@ def cleanup_tabs(context, targets):
                 pass
 
 
+def purge_all_login_tabs(context):
+    """ログイン画面のタブを全部閉じる (2026-12-13 本人指示の作り直し方式)。
+    閉じるのはパスワード欄のあるタブだけ。ログイン済みのマイページ等、
+    パスワード欄のないタブには触らない。閉じた後は
+    open_missing_login_tabs が対象会社のログインタブを login_url から
+    開き直すので、溜まったタブがプリフライトを止めることがなくなる。
+    閉じたタブは全部ログに残す。"""
+    pages = [p for p in context.pages
+             if p.url.startswith(("http://", "https://"))]
+    closed = 0
+    for page in pages:
+        try:
+            page.wait_for_load_state("domcontentloaded", timeout=5000)
+        except Exception:
+            pass
+        if find_login_form(page, wait_sec=2) is None:
+            continue
+        log(f"  全消し: ログインタブを閉じた {page.url}")
+        try:
+            page.close()
+            closed += 1
+        except Exception:
+            pass
+    log(f"  全消し完了: {closed} 件のログインタブを閉じた")
+
+
 TFA_FILE = BASE / "tfa_code.txt"
 TFA_WAIT_SEC = 180
 
@@ -623,6 +653,9 @@ def main() -> int:
                 context = browser.contexts[0]
                 log(f"巡回用Chromeに接続。対象 {len(targets)} 社: "
                     + "、".join(c["name"] for c in targets))
+                if "--no-purge" not in sys.argv:
+                    log("ログインタブの全消しを開始 (溜まったタブの作り直し)")
+                    purge_all_login_tabs(context)
                 targets = open_missing_login_tabs(context, targets)
                 if not targets:
                     log("全社ログイン済みのため、実行する対象がない")
